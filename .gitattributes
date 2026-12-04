@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+*.sh            text eol=lf
+feeds.conf.default text eol=lf
+config/*.config text eol=lf
+scripts/*.py    text eol=lf
+
+*.bin           binary
+*.itb           binary
+*.ubi           binary
