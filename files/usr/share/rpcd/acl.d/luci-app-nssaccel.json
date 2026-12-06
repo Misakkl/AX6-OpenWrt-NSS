@@ -1,14 +1,16 @@
 {
 	"luci-app-nssaccel": {
-		"description": "NSS \u786c\u4ef6\u52a0\u901f\u5f00\u5173",
+		"description": "Grant access to NSS hardware acceleration control and IPv6 guard status",
 		"read": {
-			"uci": [ "ecm" ],
 			"file": {
 				"/sys/module/ecm/refcnt": [ "read" ],
 				"/sys/kernel/debug/ecm/ecm_db/connection_count": [ "read" ],
 				"/sys/kernel/debug/ecm/ecm_db/host_count": [ "read" ],
-				"/sys/kernel/debug/ecm/ecm_db/mapping_count": [ "read" ]
+				"/sys/kernel/debug/ecm/ecm_db/mapping_count": [ "read" ],
+				"/var/run/v6guard.state": [ "read" ],
+				"/var/run/v6guard.notice": [ "read" ]
 			},
+			"uci": [ "ecm" ],
 			"ubus": {
 				"luci": [ "getInitList" ]
 			}
