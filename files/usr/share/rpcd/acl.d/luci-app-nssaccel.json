@@ -1,0 +1,23 @@
+{
+	"luci-app-nssaccel": {
+		"description": "NSS \u786c\u4ef6\u52a0\u901f\u5f00\u5173",
+		"read": {
+			"uci": [ "ecm" ],
+			"file": {
+				"/sys/module/ecm/refcnt": [ "read" ],
+				"/sys/kernel/debug/ecm/ecm_db/connection_count": [ "read" ],
+				"/sys/kernel/debug/ecm/ecm_db/host_count": [ "read" ],
+				"/sys/kernel/debug/ecm/ecm_db/mapping_count": [ "read" ]
+			},
+			"ubus": {
+				"luci": [ "getInitList" ]
+			}
+		},
+		"write": {
+			"uci": [ "ecm" ],
+			"ubus": {
+				"luci": [ "setInitAction" ]
+			}
+		}
+	}
+}
