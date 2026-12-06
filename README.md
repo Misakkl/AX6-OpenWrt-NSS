@@ -34,7 +34,6 @@ GitHub Actions 自动编译，开箱即用（代理 / 广告拦截 / 硬件加�
 - [日常使用](#日常使用)
 - [自己编译](#自己编译)
 - [目录结构](#目录结构)
-- [已知限制](#已知限制)
 - [致谢](#致谢)
 
 ---
@@ -99,10 +98,12 @@ NSS 是什么：Qualcomm 的 Network Subsystem，把 NAT、PPPoE、桥接、VLAN
 
 | 包 | 说明 |
 | --- | --- |
-| `kmod-qca-nss-ecm` / `-drv` / `-dp` | NSS 核心 |
-| `nss-firmware-ipq8074` | NSS 固件 |
-| `sqm-scripts` + NSS 版 | 队列整形 |
-| `bridger` | eBPF 桥转发加速（与 NSS 互补，见[已知限制](#已知限制)） |
+| `kmod-qca-nss-drv` / `-dp` / `-ecm` | NSS 核心三件套 |
+| `kmod-qca-nss-drv-{bridge-mgr,vlan-mgr,wifi-meshmgr,qdisc,igs}` | 桥 / VLAN / WiFi 网格 / 队列 / IGS 卸载 |
+| `nss-firmware-ipq807x` | NSS 固件 |
+| `ath11k-firmware-ipq8074` / `ipq-wifi-redmi_ax6` | 无线固件与板级校准 |
+| `sqm-scripts-nss` | 队列整形（NSS 加速版） |
+| `bridger` | eBPF 桥转发加速（与 NSS 互补，可单独停用） |
 | `irqbalance` / `zram-swap` | 中断均衡 / 内存压缩 |
 
 ### 服务与工具
@@ -161,7 +162,8 @@ OpenWrt / ImmortalWrt 的 AX6 DTS 默认是 `ubi_kernel @0xa00000 (35.75MB) + ro
 | --- | --- |
 | `miwifi_ra69_firmware_a7244_1.0.16.bin` | AX6 原厂 1.0.16（有 SSH 漏洞） |
 | `miwifi_ra69_firmware_45a77_1.0.18.bin` | AX6 原厂 1.0.18（备用，同样有漏洞） |
-| `xiaomimtd12.bin` | 过渡用 QSDK OpenWrt 底包（12 分区布局） |
+| [xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher) | 解锁 SSH + 全分区备份（自己 clone 即可） |
+| `xiaomimtd12.bin` | 过渡用 QSDK OpenWrt 底包（12 分区布局，CRC32 `99e457c6`） |
 | `ax6-uboot-mibib.bin` | 扩容分区表（把 12/13/14 合成一个大分区） |
 | `ax6-uboot.bin` | 第三方 U-Boot（带 192.168.1.1 web failsafe） |
 | 本仓库的 `*-squashfs-factory.ubi` | 最终要刷的固件 |
@@ -172,6 +174,16 @@ OpenWrt / ImmortalWrt 的 AX6 DTS 默认是 `ubi_kernel @0xa00000 (35.75MB) + ro
 http://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/ra69/miwifi_ra69_firmware_a7244_1.0.16.bin
 http://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/ra69/miwifi_ra69_firmware_45a77_1.0.18.bin
 ```
+
+U-Boot 相关的两个文件在 [Kirin's Backspace](https://baka.link/zh/posts/ax6-firmware-flash/) 一文里都有直链：
+
+```
+https://baka.link/files/xiaomimtd12.bin
+https://baka.link/files/ax6-uboot-mibib.bin
+https://baka.link/files/ax6-uboot.bin
+```
+
+> 第三方文件请自行校验来源。`xiaomimtd12.bin` 的 CRC32 应该是 `99e457c6`。
 
 > **三条铁律**
 > 1. 任何**涉及分区表**（`mtd1`）的写入，完成后**必须拔电源重启**，否则必砖。
@@ -189,42 +201,34 @@ http://cdn.cnbj1.fds.api.mi-img.com/xiaoqiang/rom/ra69/miwifi_ra69_firmware_45a7
 
 ### 第 2 步 · 解锁 SSH
 
-AX6 的漏洞利用的是「小米路由器跨机备份」功能：路由器会去连一个网关为 `169.254.31.1` 的
-「对端小米路由器」，我们可以伪装成那个对端，让它把 dropbear 打开。
+用 [xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher) 一条命令搞定，不用搭跳板、不用算密码。
 
-**准备跳板**（二选一）：
+**准备**：电脑装 Python 3.8+（Windows 还要有 OpenSSL），网线接 AX6 的 LAN 口，
+AX6 保持 `192.168.31.1` 的原厂状态（第 1 步做完就是）。
 
-- 一台 OpenWrt 路由器：LAN 设 `169.254.31.2/24`，DHCP 池 `169.254.31.1-169.254.31.254`，
-  **关掉它的 DHCP 服务**（不关会报 `{"msg":"对端路由器不支持此功能","code":1646}`）
-- 或者把光猫的 LAN 改成 `169.254.31.3/24`，同样关 DHCP
-
-**准备注入端**：电脑网卡设静态 `169.254.31.1/24`，放行 80 端口入站。
-跑注入脚本（Flask）：
+**跑工具**：
 
 ```bash
-pip install flask requests
-python3 http_inject.py
+git clone https://github.com/openwrt-xiaomi/xmir-patcher.git
+cd xmir-patcher
+pip install -r requirements.txt
+
+# Linux / macOS
+./run.sh
+# Windows 直接双击 run.bat
 ```
 
-浏览器访问 `http://169.254.31.1/cgi-bin/luci/api/xqsystem/token` 能返回东西，说明脚本活着。
-
-**触发**：登录 AX6 后台，从 URL 里抄下 `stok=` 后面那串，然后依次手工访问：
+工具会自己发现路由器（AX6 的内部型号是 `RA69`），选带 `(★)` 的那个进菜单：
 
 ```
-http://192.168.31.1/cgi-bin/luci/;stok=<STOK>/api/misystem/extendwifi_connect?ssid=<跳板SSID>&password=<跳板密码>
+1 - Install exploit .......... 开 SSH（还有 telnet）
+2 - Create backup of all partitions ... 全分区备份
+3 - ...
 ```
 
-看到 `connect succces!`（原文就是这个拼写）说明连上了。接着：
-
-```
-http://192.168.31.1/cgi-bin/luci/;stok=<STOK>/api/xqsystem/extendwifi_connect_inited_router?ssid=<跳板SSID>&password=<跳板密码>&admin_username=root&admin_password=password&admin_nonce=xxx
-```
-
-同时注入脚本的终端里应该能看到一条来自 `169.254.31.2` 的 `POST /cgi-bin/luci/api/xqsystem/token`。
-**这一步有概率失败，多试几次。**
-
-**算 SSH 密码**：用路由器背面的 SN，去 <https://miwifi.dev/ssh> 算，
-或者本地跑社区给的 `calc_pwd_from_sn.sh`。
+- **先跑 `2`**：把 mtd0–mtd18 整个打包下载下来，这是变砖后唯一的退路，务必留好
+- **再跑 `1`**：它会用完 SSH 漏洞、顺手 `nvram set` 好启动参数、装上 dropbear，
+  最后打印 `SSH server is enabled` 一类的字样，并给出登录方式
 
 **登录**：
 
@@ -234,13 +238,24 @@ ssh -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedKeyTypes=+ssh-rsa root@192.16
 
 看到 `Welcome to XiaoQiang!` 的 ASCII 图就成了。
 
+> 工具在这一步之后还会问要不要 `Install U-Boot`，**选不要** —— 它自带的 `bootloader/`
+> 里只有 MT7621 机型的 bin（`breed_r3g_eng.bin` / `uboot_r3g.bin` / `uboot_r3p.bin` /
+> `uboot_rm2100.bin`），没有 AX6 的。AX6 的 U-Boot 走[第 5 步](#第-5-步--扩容分区表--刷-u-boot)手工刷。
+>
+> 这条路走不通时（旧版本工具不认 `RA69`），再用传统的「跨机备份」跳板法，步骤见
+> [Kirin's Backspace 原文](https://baka.link/zh/posts/ax6-firmware-flash/)。
+
 ### 第 3 步 · 备份（必做）
 
 ```bash
 mkdir -p /tmp/bak
 for i in 1 6 7 8; do
-  dd if=/dev/mtdblock$i of=/tmp/bak/mtd$i.bin bs=64k
+  dd if=/dev/mtd$i of=/tmp/bak/mtd$i.bin
 done
+
+# 想保留「回原厂」的能力，再备份原厂系统本体（35.75 MB，空间够就备）
+dd if=/dev/mtd12 of=/tmp/bak/mtd12_rootfs.bin
+
 ls -l /tmp/bak
 sha256sum /tmp/bak/*.bin
 ```
@@ -251,9 +266,10 @@ sha256sum /tmp/bak/*.bin
 | `mtd6` | appsblenv（U-Boot 环境变量） | 启动参数丢 |
 | `mtd7` | **appsbl**（U-Boot 本体） | 没法进 failsafe |
 | `mtd8` | **art**（无线校准） | **WiFi 直接废掉，且无法恢复** |
+| `mtd12` | 原厂 rootfs（可选，35.75 MB） | 回不去原厂系统 |
 
-`dd` 出来的文件大小应该正好等于分区大小（`mtd1`/`mtd7` 是 1 MB，`mtd6`/`mtd8` 是 512 KB）。
-用 scp 把它们拉到电脑上，**存两份**。
+`dd` 出来的文件大小应该正好等于分区大小（`mtd1`/`mtd7` 是 1 MB，`mtd6`/`mtd8` 是 512 KB，
+`mtd12` 是 `0x23c0000` = 35.75 MB）。用 scp 把它们拉到电脑上，**存两份**。
 
 ### 第 4 步 · 刷 QSDK 12 分区底包
 
@@ -307,6 +323,14 @@ mtd write /tmp/ax6-uboot.bin /dev/mtd7
 
 > 这两步是**合并分区**（12/13/14 → 一个大 `rootfs`，102.25 MB）和**替换引导程序**。
 > 写完 **拔电源**。这时候机器里已经没有系统了，下次开机直接进 U-Boot。
+
+**写完如果网口灯不亮、连不上**，先别慌 —— 这不是砖，是链路状态没协商好。按顺序试：
+
+1. 网卡先 **禁用再启用**（Windows：`控制面板 → 网络连接 → 右键禁用 → 再启用`）
+2. 用取卡针**捅一下 reset**，等 System 灯常亮后闪几下再常亮（`—–././././././—–`）
+3. 拔电源，重新插上，按住 reset 再上电
+
+社区里这种情况相当常见，通常试两三次就能进 U-Boot。
 
 ### 第 6 步 · U-Boot Web 刷入本固件
 
@@ -368,13 +392,13 @@ wifi reload
 
 同[第 6 步](#第-6-步--u-boot-web-刷入本固件)，传 `factory.ubi`。会清空配置。
 
-### 方式 B：系统内 sysupgrade（保留配置）
+### 方式 B：系统内 sysupgrade
 
 ```bash
-sysupgrade -n /tmp/openwrt-qualcommipq807x-...-squashfs-sysupgrade.bin
+sysupgrade /tmp/openwrt-qualcommax-ipq807x-redmi_ax6-squashfs-sysupgrade.bin
 ```
 
-> `-n` = 不保留配置；不加则保留。
+不加参数就保留配置；想清空配置加 `-n`。刷完机器会自己重启。
 
 ### ⚠️ sysupgrade 有一个静默失败的坑
 
@@ -402,16 +426,28 @@ cat /proc/mtd | grep rootfs
 
 ### 回原厂
 
-需要事先备份的 `mtd1` / `mtd6` / `mtd7` / `mtd8`：
+思路是**把原厂的分区表和原厂 U-Boot 写回去**：
 
 ```bash
-# 在 U-Boot 的 web 页先刷一个能起的最小系统，或者在过渡 QSDK 系统里：
+# 在一个能起的系统里（过渡 QSDK 系统，或重新刷回来的 OpenWrt）：
 mtd erase /dev/mtd1 && mtd write /tmp/mtd1.bin /dev/mtd1
 mtd erase /dev/mtd7 && mtd write /tmp/mtd7.bin /dev/mtd7
 mtd erase /dev/mtd8 && mtd write /tmp/mtd8.bin /dev/mtd8
 ```
 
-然后断电重启 → 回原厂 U-Boot → 用小米官方方式刷回原厂固件。
+写完**拔电源**。之后就回到小米原厂 U-Boot 了。
+
+但**原厂 U-Boot 不会给你刷小米官方固件** —— 要真正回到原厂系统，`rootfs` 里得有一个
+原厂布局的系统。所以如果你有打算回原厂，**在第 3 步把 `mtd12`（原厂 rootfs）也一并备份**，
+需要时：
+
+```bash
+mtd erase /dev/mtd12 && mtd write /tmp/mtd12.bin /dev/mtd12
+```
+
+没有这份备份的话，只剩 TTL 串口一条路（在 U-Boot 里用 `tftp` 拉固件恢复）。
+
+> 坦白讲：**没备份就别指望能优雅回原厂**。这也是为什么第 3 步要你把备份存两份。
 
 ### 救砖
 
@@ -463,12 +499,38 @@ done
 
 正常范围：待机 45–52 °C，满载 < 75 °C。
 
-### IPv6
+### IPv6 与代理
 
-如果光猫**不委派前缀**（`odhcp6c` 收到 `NoPrefixAvail`，`ubus call network.interface.wan6 status` 里
-`ipv6-prefix` 是空数组），AX6 的 LAN 只有 ULA，客户端出不了公网 IPv6。
+**出厂默认：不下发 IPv6。** 因为代理和 IPv6 是冲突的 —— SSR-Plus 只接管 IPv4 的流量，
+客户端一旦拿到公网 IPv6，浏览器会优先走 IPv6 直连，等于绕过代理裸奔。
+所以 `lan` 段的 `ra` / `dhcpv6` / `ndp` 全部是 `disabled`：
 
-解法是让 odhcpd 做 **RA / DHCPv6 中继**，把光猫的 RA 直接转给 LAN：
+```bash
+uci get dhcp.lan.ra        # disabled
+uci get dhcp.lan.dhcpv6    # disabled
+uci get dhcp.lan.ndp       # disabled
+```
+
+路由器自己仍然有 IPv6（WAN 侧 `wan6` 正常工作），只是不往 LAN 里发地址。
+客户端上残留的旧地址会等 lifetime 到期自然消失，想立刻清掉就重连一次网络
+（Windows：`ipconfig /release6` + `ipconfig /renew6`）。
+
+**如果你要用原生 IPv6**（比如需要 IPv6 直连、PT 下载），关掉代理或者给代理加 IPv6 分流之后，
+把下发打开：
+
+```bash
+# 光猫正常委派前缀（PD）时：直接当服务器用
+uci set dhcp.lan.ra='server'
+uci set dhcp.lan.dhcpv6='server'
+uci set dhcp.lan.ndp='disabled'
+uci set dhcp.lan.ra_slaac='1'
+uci commit dhcp
+/etc/init.d/odhcpd restart
+```
+
+**光猫不委派前缀**（`odhcp6c` 收到 `NoPrefixAvail`，`ubus call network.interface.wan6 status`
+里 `ipv6-prefix` 是空数组）时，LAN 拿不到公网段，只能让 odhcpd 做 **RA / NDP 中继**，
+把光猫的 RA 原样转给 LAN：
 
 ```bash
 uci set dhcp.lan.ra='relay'
@@ -486,9 +548,28 @@ uci commit dhcp
 /etc/init.d/odhcpd restart
 ```
 
+中继生效后，`tcpdump -i br-lan 'icmp6 and ip6[40]==134'` 能看到转发的 RA
+（源地址是 AX6 的 `fe80::`），客户端拿到 `2409:...` 开头的公网地址，`ping6` 直接通。
+
 > 这一点很容易踩坑：odhcpd 的 `router_setup_interface()` 第一行就是
 > `enable = enable && (iface->ra != MODE_DISABLED);`。
 > 只设 `master=1` 而没设 `ra`，wan 上的 RA 监听根本不会建立，中继静默不工作。
+
+**关回去**（推荐，配合代理使用）：
+
+```bash
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ndp='disabled'
+uci set dhcp.wan.ra='disabled'
+uci set dhcp.wan.dhcpv6='disabled'
+uci set dhcp.wan.ndp='disabled'
+uci commit dhcp
+/etc/init.d/odhcpd restart
+```
+
+> `uci -q delete` 对不存在的键会返回非 0，**多条命令不要用 `&&` 串起来**，
+> 否则后面的 `uci commit` 会被短路，改动静默丢失。
 
 ### 广告拦截
 
@@ -581,18 +662,6 @@ files/usr/share/rpcd/acl.d/        ACL
 
 ---
 
-## 已知限制
-
-| 问题 | 说明 |
-| --- | --- |
-| **UPnP 在双层 NAT 下不工作** | AX6 的 WAN 是 `192.168.1.2`（光猫内网），miniupnpd 会拒绝建立映射。要么光猫上给 AX6 做 DMZ，要么让 AX6 桥接拨号 |
-| **miniupnpd 日志刷屏** | Tailscale 每 20 秒发一次 PCP 请求，双层 NAT 下必失败。路由侧关不掉（`-N` 是 NAT-PMP 和 PCP 共用的开关），只能在客户端加 `--netfilter-mode=off` |
-| **`bridger` 与 NSS 有重叠** | `bridger` 是 eBPF 桥加速，挂的是 `not_in_hw` 软件路径，与 NSS 的 `qca_nss_bridge_mgr` 功能重叠。默认保留（`bridge_local_rx=1`），如果发现异常可以 `/etc/init.d/bridger disable` |
-| **overlay 只有 14 MB** | 别往 `/overlay` 里塞大文件。**特别不要对软链接执行 `chmod`** —— overlayfs 会 copy-up 目标文件，13 MB 的 mihomo 一 chmod 就把 overlay 撑满 |
-| **DFS 信道有 60 秒空白** | `ch36` 属 DFS，重启后 60 秒 CAC 期间 5G 不广播 |
-
----
-
 ## 致谢
 
 - [qosmio/openwrt-ipq](https://github.com/qosmio/openwrt-ipq) —— NSS 支持与 seed 配置
@@ -600,6 +669,7 @@ files/usr/share/rpcd/acl.d/        ACL
 - [fw876/helloworld](https://github.com/fw876/helloworld) —— SSR-Plus / mihomo / mosdns
 - [vernesong/OpenClash](https://github.com/vernesong/OpenClash) —— OpenClash
 - [anothaDev/luci-theme-vantage](https://github.com/anothaDev/luci-theme-vantage) —— 主题
+- [openwrt-xiaomi/xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher) —— 一键解锁 SSH / 分区备份
 - [chenxin527/uboot-qsdk12.5-build](https://github.com/chenxin527/uboot-qsdk12.5-build) —— AX6 可用的 QSDK U-Boot 构建
 - 刷机流程参考：[Kirin's Backspace · 给我的 AX6 刷入 U-Boot](https://baka.link/zh/posts/ax6-firmware-flash/)
 
