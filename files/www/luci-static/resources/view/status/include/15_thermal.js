@@ -38,9 +38,8 @@ return baseclass.extend({
 	title: '\u6e29\u5ea6',
 
 	load: function() {
-		return L.resolveDefault(callThermal(), { zones: [] }).then(function(r) {
-			return (r && Array.isArray(r.zones)) ? r.zones : [];
-		});
+		/* expect:{zones:[]} 已由 rpc.js 剥到 zones 那一层，这里拿到的就是数组 */
+		return L.resolveDefault(callThermal(), []);
 	},
 
 	render: function(zones) {
