@@ -2,6 +2,8 @@
 
 给 **Redmi AX6（RA69 / IPQ8071A）** 用的自编译 OpenWrt，带 **Qualcomm NSS 硬件加速**。
 
+![LuCI 概览：温度卡片、代理与 IPv6 状态、NSS 加速中](docs/images/luci-overview.png)
+
 基于 [qosmio/openwrt-ipq](https://github.com/qosmio/openwrt-ipq) 的 `25.12-nss` 分支，
 GitHub Actions 自动编译，开箱即用（代理 / 广告拦截 / 硬件加速开关 / 温度监控都已预置）。
 
@@ -32,6 +34,11 @@ GitHub Actions 自动编译，开箱即用（代理 / 广告拦截 / 硬件加�
 - [升级固件](#升级固件)
 - [回原厂 / 救砖](#回原厂--救砖)
 - [日常使用](#日常使用)
+  - [硬件加速开关](#硬件加速开关)
+  - [温度](#温度)
+  - [IPv6 与代理](#ipv6-与代理)
+  - [无线](#无线)
+  - [CPU 调频](#cpu-调频)
 - [自己编译](#自己编译)
 - [目录结构](#目录结构)
 - [致谢](#致谢)
@@ -93,6 +100,8 @@ NSS 是什么：Qualcomm 的 Network Subsystem，把 NAT、PPPoE、桥接、VLAN
 | `dns2tcp` / `ipt2socks` / `microsocks` | 各类中转 |
 
 > SSR-Plus 与 OpenClash **不要同时启用**，两者都抢 80/443 的透明代理端口。
+
+![SSR-Plus 客户端页](docs/images/luci-ssrplus.png)
 
 ### 网络与加速
 
@@ -199,12 +208,16 @@ https://baka.link/files/ax6-uboot.bin
 3. 用后台的「手动升级」，上传 `miwifi_ra69_firmware_a7244_1.0.16.bin`
 4. 等它自己重启完，确认后台显示版本 1.0.16
 
+![原厂后台的手动升级，直接传降级固件](docs/images/step-01-downgrade.png)
+
 ### 第 2 步 · 解锁 SSH
 
 用 [xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher) 一条命令搞定，不用搭跳板、不用算密码。
 
 **准备**：电脑装 Python 3.8+（Windows 还要有 OpenSSL），网线接 AX6 的 LAN 口，
 AX6 保持 `192.168.31.1` 的原厂状态（第 1 步做完就是）。
+
+![xmir-patcher 的菜单：先 4 备份，再 2 打洞](docs/images/step-02-xmir-patcher.png)
 
 **跑工具**：
 
@@ -273,6 +286,10 @@ sha256sum /tmp/bak/*.bin
 
 ### 第 4 步 · 刷 QSDK 12 分区底包
 
+刷完起来是下面这个 QSDK 过渡系统（`192.168.1.1`，root 无密码）：
+
+![过渡 QSDK 系统的 LuCI](docs/images/step-03-qsdk-web.png)
+
 先设 U-Boot 环境变量，保证从 12 分区启动：
 
 ```bash
@@ -302,6 +319,18 @@ mtd write /tmp/xiaomimtd12.bin rootfs
 ### 第 5 步 · 扩容分区表 + 刷 U-Boot
 
 把 `ax6-uboot-mibib.bin` 和 `ax6-uboot.bin` 传到过渡系统的 `/tmp`。
+
+用 WinSCP（协议选 **SCP**，主机 `192.168.1.1`，用户 `root`，密码留空）把两个文件放进 `/tmp`：
+
+![WinSCP 上传分区表与 U-Boot](docs/images/step-04-winscp.png)
+
+然后开命令行登录（注意要带两个老算法开关，新版本 OpenSSH 默认已经不再接受 rsa-sha1）：
+
+```bash
+ssh -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedKeyTypes=+ssh-rsa root@192.168.1.1
+```
+
+![SSH 登录过渡系统](docs/images/step-05-ssh.png)
 
 先确认分区对得上：
 
@@ -344,8 +373,10 @@ mtd write /tmp/ax6-uboot.bin /dev/mtd7
    网关    192.168.1.1
    ```
 
-4. 浏览器开 `http://192.168.1.1`，应该看到 **Firmware update** 页面
+4. 浏览器开 `http://192.168.1.1`，应该看到下面这个 **Firmware update** 页面
    （页脚写着 `uboot2.0 version:21.12.26`，链接指向 `pepe2k/u-boot_mod`）
+
+   ![U-Boot web failsafe：只有一个文件框和一个 Update firmware 按钮](docs/images/step-06-uboot.png)
 
 5. **上传 `openwrt-qualcommax-ipq807x-redmi_ax6-squashfs-factory.ubi`**
 
@@ -466,6 +497,8 @@ AX6 **没有**小米官方修复工具可用。只剩两条路：
 
 登录 LuCI → **网络 → 硬件加速**：
 
+![硬件加速开关页](docs/images/luci-nssaccel.png)
+
 - 状态条显示 `运行中 · 加速连接 N 条 · ecm 模块已加载`
 - 一个开关控制 `qca-nss-ecm` 服务的启停 + 开机自启
 - 高级选项可关流控 / 中断合并 / GRO（排查用，平时别动）
@@ -489,7 +522,11 @@ cat /sys/kernel/debug/ecm/stats/ecm_v4_exception_stats
 
 ### 温度
 
-概览页有一行温度卡片（`CPU / 5G / 2.4G / NSS`），也可以直接读：
+概览页有一行温度卡片（`CPU / 5G / 2.4G / NSS`）：
+
+![概览页的温度卡片](docs/images/luci-temp.png)
+
+也可以直接读：
 
 ```bash
 for i in /sys/class/thermal/thermal_zone*; do
@@ -503,6 +540,8 @@ done
 
 代理和 IPv6 是冲突的 —— SSR-Plus / OpenClash 只接管 IPv4，客户端一旦拿到公网 IPv6，
 浏览器会优先走 IPv6 直连，等于绕过代理裸奔。所以固件里有一个联动服务 `v6guard`：
+
+![代理开着时，概览页会亮红字并弹一次提醒](docs/images/luci-v6guard.png)
 
 | 代理状态 | IPv6 下放 | 说明 |
 | --- | --- | --- |
@@ -584,6 +623,25 @@ rm -f /var/run/adblock/adblock.pid
 > `adb_trig='wan'` 会让 adblock 永远等一个「wan 上线」的 ubus 事件，
 > 而 wan 通常在它注册监听之前就已经 up 了 → 永久挂起。
 
+### 无线
+
+5G 用 `ch36 / HE160`，2.4G 用 `ch6 / HE20`。下面这张是无线概况，两台手机在 5G 上都是 **160MHz**：
+
+![无线概况：5G 160MHz，2.4G 20MHz](docs/images/luci-wireless.png)
+
+几个容易踩的点：
+
+- `country` 必须是 `US`（或其它允许 160MHz 的区码），否则驱动会自己跳到 `ch149`，客户端只肯协商到 80MHz
+- `ch36` 属于 DFS 频段，**每次重启要吃 60 秒 CAC**，这期间 5G 不广播，客户端会先连 2.4G，等一分钟手动切回来即可
+- 想开机立刻可用，可以退回 `ch149 + HE80`（上限约 1200 Mbit/s）
+
+```bash
+uci set wireless.radio0.country='US'
+uci set wireless.radio0.channel='36'
+uci set wireless.radio0.htmode='HE160'
+uci commit wireless && wifi reload
+```
+
 ### CPU 调频
 
 默认 `schedutil`，1.0176 – 1.3824 GHz。`/etc/rc.local` 里有一行补丁：
@@ -653,6 +711,7 @@ files/www/luci-static/.../15_thermal.js   概览页温度卡片
 files/usr/share/luci/menu.d/       菜单项
 files/usr/share/rpcd/acl.d/        ACL
 .github/workflows/build-firmware.yml
+docs/images/                       README 配图（LuCI 截图 + 刷机步骤图）
 ```
 
 ---
@@ -667,6 +726,12 @@ files/usr/share/rpcd/acl.d/        ACL
 - [openwrt-xiaomi/xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher) —— 一键解锁 SSH / 分区备份
 - [chenxin527/uboot-qsdk12.5-build](https://github.com/chenxin527/uboot-qsdk12.5-build) —— AX6 可用的 QSDK U-Boot 构建
 - 刷机流程参考：[Kirin's Backspace · 给我的 AX6 刷入 U-Boot](https://baka.link/zh/posts/ax6-firmware-flash/)
+
+## 配图说明
+
+- `luci-*.png` 都是本机实际运行截图，SSID / MAC / 公网 IPv6 已打码
+- `step-01`、`step-03`～`step-06` 取自 [Kirin's Backspace](https://baka.link/zh/posts/ax6-firmware-flash/)（原文完整流程，图与我们的步骤一一对应）
+- `step-02` 取自 [Haade.fr](https://haade.fr/en/blog/unlock-your-xiaomi-router-in-5-minutes-with-xmir-patcher-and-use-openwrt)（xmir-patcher 菜单）
 
 ## License
 
