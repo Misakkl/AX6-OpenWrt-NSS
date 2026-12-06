@@ -1,0 +1,13 @@
+{
+	"admin/network/nssaccel": {
+		"title": "\u786c\u4ef6\u52a0\u901f",
+		"order": 95,
+		"action": {
+			"type": "view",
+			"path": "nss/accel"
+		},
+		"depends": {
+			"acl": [ "luci-app-nssaccel" ]
+		}
+	}
+}
