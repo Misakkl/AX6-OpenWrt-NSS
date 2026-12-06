@@ -727,12 +727,6 @@ docs/images/                       README 配图（LuCI 截图 + 刷机步骤图
 - [chenxin527/uboot-qsdk12.5-build](https://github.com/chenxin527/uboot-qsdk12.5-build) —— AX6 可用的 QSDK U-Boot 构建
 - 刷机流程参考：[Kirin's Backspace · 给我的 AX6 刷入 U-Boot](https://baka.link/zh/posts/ax6-firmware-flash/)
 
-## 配图说明
-
-- `luci-*.png` 都是本机实际运行截图，SSID / MAC / 公网 IPv6 已打码
-- `step-01`、`step-03`～`step-06` 取自 [Kirin's Backspace](https://baka.link/zh/posts/ax6-firmware-flash/)（原文完整流程，图与我们的步骤一一对应）
-- `step-02` 取自 [Haade.fr](https://haade.fr/en/blog/unlock-your-xiaomi-router-in-5-minutes-with-xmir-patcher-and-use-openwrt)（xmir-patcher 菜单）
-
 ## License
 
 GPL-2.0
