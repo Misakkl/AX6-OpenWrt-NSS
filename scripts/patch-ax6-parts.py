@@ -95,6 +95,24 @@ def main():
     else:
         print('[patch-ax6-parts] 未找到 %s' % dts)
 
+    # 3) 关键：修 bootargs-append
+    #    单 UBI 扩容布局下 rootfs 是 ubi0 的 vol1（vol0 是 kernel 卷）。
+    #    上游写的 root=/dev/ubiblock0_0 只对原厂双分区布局成立；
+    #    不改这条，内核会把 kernel 卷当根文件系统挂载，固件必然起不来。
+    #    这里也不要加 ubi.mtd=rootfs —— U-Boot 的 fsbootargs 已经带了。
+    cur = dtsi.read_text(encoding='utf-8')
+    m2 = re.search(r'^([ \t]*)bootargs-append\s*=\s*"[^"]*"\s*;', cur, re.M)
+    if not m2:
+        sys.exit('dtsi 里找不到 bootargs-append')
+    want = ' root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M'
+    newline = m2.group(1) + 'bootargs-append = "' + want + '";'
+    if m2.group(0) == newline:
+        print('[patch-ax6-parts] bootargs-append 已是目标值，跳过')
+    else:
+        cur = cur[:m2.start()] + newline + cur[m2.end():]
+        dtsi.write_text(cur, encoding='utf-8')
+        print('[patch-ax6-parts] bootargs-append ->' + want)
+
     # 结果自检
     final = dtsi.read_text(encoding='utf-8')
     checks = [
@@ -109,6 +127,8 @@ def main():
         ('无残留 ubi_kernel 节点',
          not any('label = "ubi_kernel"' in ln for ln in final.splitlines())),
         ('无残留 82MB', '0x5220000' not in final),
+        ('bootargs 指向 ubiblock0_1', 'root=/dev/ubiblock0_1' in final),
+        ('bootargs 无 ubiblock0_0', 'ubiblock0_0' not in final),
     ]
     ok = True
     for name, good in checks:

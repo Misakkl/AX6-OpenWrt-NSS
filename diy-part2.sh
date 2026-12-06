@@ -48,3 +48,51 @@ else
 fi
 
 echo "DIY part 2 完成。"
+
+# ---------------------------------------------------------------------------
+# 4) 修正 zh_Hans 目录的复数形式不一致（关键）
+#    luci-app-acme / luci-app-bcp38 的 zh_Hans po 由 Weblate 带出错误的
+#    "Plural-Forms: nplurals=2; plural=(n != 1);"，而其余 105 个中文 po 都是
+#    nplurals=1; plural=0;
+#    lmo_iterate() 会把每个 lmo 的 key 0（复数公式）依次写进前端 window.TR，
+#    后写的覆盖先写的 —— acme 的 nplurals=2 会污染整个界面：n>1 时前端去查
+#    "…\u0002 1" 形式的键，而所有中文 lmo 只生成了 "\u0002 0"，必然查不到，
+#    于是 Vantage 等界面的 "%d radios up" 之类回落到英文。
+#    acme/bcp38 这两份 po 的 msgid_plural 数量为 0，改成 nplurals=1 无副作用。
+# ---------------------------------------------------------------------------
+echo "=== fix-plural-forms: zh_Hans po 复数形式对齐 ==="
+for _po in $(find feeds/luci package -path '*po/zh_Hans/*.po' 2>/dev/null); do
+	if grep -q 'nplurals=2' "$_po"; then
+		sed -i 's/^"Plural-Forms: nplurals=2; plural=(n != 1);\\n"$/"Plural-Forms: nplurals=1; plural=0;\\n"/' "$_po"
+		echo "  fixed: $_po -> $(grep -m1 -o 'nplurals=[0-9]*' "$_po")"
+	fi
+done
+
+# ---------------------------------------------------------------------------
+# 5) mihomo → OpenClash 内核软链
+#
+#    helloworld 的 mihomo 包安装到 /usr/libexec/mihomo（UPX --lzma --best 压缩
+#    过，约 20MB），而 OpenClash 只认一个固定路径：
+#        /etc/openclash/core/clash_meta
+#    （见 openclash_core.sh / openclash_debug.sh 的硬编码）
+#
+#    这里在 files/ 里放一个一次性的初始化脚本，首启时建软链；因为 /etc/openclash
+#    是 overlay 里的目录，不能直接用 files/ 静态软链（overlay 会覆盖）。
+# ---------------------------------------------------------------------------
+echo '=== mihomo -> OpenClash core 软链 ==='
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/99-mihomo-core <<'UCI_EOF'
+#!/bin/sh
+# 把 mihomo 二进制软链成 OpenClash 期望的 clash_meta
+if [ -x /usr/libexec/mihomo ]; then
+	mkdir -p /etc/openclash/core
+	[ -e /etc/openclash/core/clash_meta ] || ln -sf /usr/libexec/mihomo /etc/openclash/core/clash_meta
+	# 注意：绝对不要对 /etc/openclash/core/clash_meta 执行 chmod！
+	# 它是指向 /usr/libexec/mihomo（squashfs 只读层）的软链，chmod 会跟随到
+	# 目标文件上，触发 overlayfs copy-up，把 13MB 二进制复制进只有 14MB 的
+	# overlay，直接撑满导致 uci commit / sysupgrade 全部失败。
+fi
+exit 0
+UCI_EOF
+chmod +x files/etc/uci-defaults/99-mihomo-core
+echo '  已写入 files/etc/uci-defaults/99-mihomo-core'
