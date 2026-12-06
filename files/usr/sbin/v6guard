@@ -1,0 +1,102 @@
+#!/bin/sh
+# v6guard —— 代理运行状态与 IPv6 下放联动
+#
+#   代理没开  -> 下放 IPv6（RA / DHCPv6 / NDP 中继）
+#   代理开了  -> 关闭 IPv6 下放，并写一条提醒给 LuCI
+#
+# 状态存在 tmpfs，重启后由第一次轮询重新对齐。
+# 判断带迟滞：连续 NEED 次（默认 3 次 / 15 秒）结果一致才动作，
+# 避免 SSR 切节点、开机时 v2ray 尚未起来的短暂空窗造成来回抖动。
+
+STATE=/var/run/v6guard.state
+NOTICE=/var/run/v6guard.notice
+
+INTERVAL=5
+NEED=3
+BOOT_GRACE=20
+
+proxy_running() {
+	local p
+	for p in v2ray xray trojan ssr-redir ss-local clash clash_meta hysteria sing-box; do
+		if pidof "$p" >/dev/null 2>&1; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+v6_disable() {
+	uci set dhcp.lan.ra='disabled'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ndp='disabled'
+	uci -q delete dhcp.lan.ra_slaac
+	uci -q delete dhcp.lan.ra_flags
+	uci set dhcp.wan.ra='disabled'
+	uci set dhcp.wan.dhcpv6='disabled'
+	uci set dhcp.wan.ndp='disabled'
+	uci commit dhcp
+	/etc/init.d/odhcpd restart >/dev/null 2>&1
+}
+
+v6_enable() {
+	uci set dhcp.lan.ra='relay'
+	uci set dhcp.lan.dhcpv6='relay'
+	uci set dhcp.lan.ndp='relay'
+	uci -q delete dhcp.lan.ra_slaac
+	uci -q delete dhcp.lan.ra_flags
+	uci set dhcp.wan.master='1'
+	uci set dhcp.wan.ignore='0'
+	uci set dhcp.wan.ra='relay'
+	uci set dhcp.wan.dhcpv6='relay'
+	uci set dhcp.wan.ndp='relay'
+	uci commit dhcp
+	/etc/init.d/odhcpd restart >/dev/null 2>&1
+}
+
+apply() {
+	local mode="$1"
+	local cur
+
+	cur="$(cat "$STATE" 2>/dev/null)"
+	[ "$cur" = "$mode" ] && return 0
+
+	if [ "$mode" = "off" ]; then
+		v6_disable
+		printf '%s\n' '代理已开启，已自动关闭 IPv6 下放。客户端不再获得公网 IPv6 地址，避免流量绕过代理。' > "$NOTICE"
+		logger -t v6guard 'proxy up -> IPv6 handout disabled'
+	else
+		v6_enable
+		printf '%s\n' '代理已关闭，已恢复 IPv6 下放（RA / DHCPv6 / NDP 中继）。' > "$NOTICE"
+		logger -t v6guard 'proxy down -> IPv6 handout restored'
+	fi
+
+	echo "$mode" > "$STATE"
+}
+
+# 开机后先让 SSR-Plus 起来（START=95 早于本服务，但 v2ray 进程要几秒）
+sleep "$BOOT_GRACE"
+
+seen=""
+count=0
+
+while true; do
+	if proxy_running; then
+		want="off"
+	else
+		want="on"
+	fi
+
+	if [ "$want" = "$seen" ]; then
+		count=$((count + 1))
+	else
+		seen="$want"
+		count=1
+	fi
+
+	if [ "$count" -ge "$NEED" ]; then
+		apply "$want"
+		count="$NEED"
+	fi
+
+	sleep "$INTERVAL"
+done
