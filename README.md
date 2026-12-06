@@ -501,38 +501,33 @@ done
 
 ### IPv6 与代理
 
-**出厂默认：不下发 IPv6。** 因为代理和 IPv6 是冲突的 —— SSR-Plus 只接管 IPv4 的流量，
-客户端一旦拿到公网 IPv6，浏览器会优先走 IPv6 直连，等于绕过代理裸奔。
-所以 `lan` 段的 `ra` / `dhcpv6` / `ndp` 全部是 `disabled`：
+代理和 IPv6 是冲突的 —— SSR-Plus / OpenClash 只接管 IPv4，客户端一旦拿到公网 IPv6，
+浏览器会优先走 IPv6 直连，等于绕过代理裸奔。所以固件里有一个联动服务 `v6guard`：
+
+| 代理状态 | IPv6 下放 | 说明 |
+| --- | --- | --- |
+| **没开** | ✅ 开启 | `lan` + `wan` 全走 RA / DHCPv6 / NDP 中继，客户端拿 `2409:...` 公网地址 |
+| **开了** | ❌ 关闭 | 自动把三项都设成 `disabled`，并在概览页弹一条提醒 |
+
+`v6guard` 每 5 秒查一次代理进程（`v2ray` / `xray` / `clash_meta` / `ss-local` 等），
+**连续 3 次结果一致才动作**（15 秒迟滞），所以切节点或 SSR 重启时不会来回抖。
+状态和提醒分别写在 `/var/run/v6guard.state`（`on` / `off`）和 `/var/run/v6guard.notice`，
+概览页的「代理与 IPv6」卡片会读这两个文件，提醒是新的（3 分钟内）就弹一次 toast。
+
+**查看 / 手动干预**：
 
 ```bash
-uci get dhcp.lan.ra        # disabled
-uci get dhcp.lan.dhcpv6    # disabled
-uci get dhcp.lan.ndp       # disabled
+cat /var/run/v6guard.state          # on = 正在下放，off = 已关闭
+cat /var/run/v6guard.notice         # 最近一次切换的说明
+logread | grep v6guard              # 切换历史
+/etc/init.d/v6guard stop            # 临时停掉联动（之后 v6 状态就固定了）
+/etc/init.d/v6guard disable         # 彻底不要这个行为
 ```
 
-路由器自己仍然有 IPv6（WAN 侧 `wan6` 正常工作），只是不往 LAN 里发地址。
-客户端上残留的旧地址会等 lifetime 到期自然消失，想立刻清掉就重连一次网络
-（Windows：`ipconfig /release6` + `ipconfig /renew6`）。
-
-**如果你要用原生 IPv6**（比如需要 IPv6 直连、PT 下载），关掉代理或者给代理加 IPv6 分流之后，
-把下发打开：
+停掉联动后，手动控制：
 
 ```bash
-# 光猫正常委派前缀（PD）时：直接当服务器用
-uci set dhcp.lan.ra='server'
-uci set dhcp.lan.dhcpv6='server'
-uci set dhcp.lan.ndp='disabled'
-uci set dhcp.lan.ra_slaac='1'
-uci commit dhcp
-/etc/init.d/odhcpd restart
-```
-
-**光猫不委派前缀**（`odhcp6c` 收到 `NoPrefixAvail`，`ubus call network.interface.wan6 status`
-里 `ipv6-prefix` 是空数组）时，LAN 拿不到公网段，只能让 odhcpd 做 **RA / NDP 中继**，
-把光猫的 RA 原样转给 LAN：
-
-```bash
+# 想强制下发（即使代理在跑）
 uci set dhcp.lan.ra='relay'
 uci set dhcp.lan.dhcpv6='relay'
 uci set dhcp.lan.ndp='relay'
@@ -546,27 +541,27 @@ uci set dhcp.wan.dhcpv6='relay'
 uci set dhcp.wan.ndp='relay'
 uci commit dhcp
 /etc/init.d/odhcpd restart
+rm -f /var/run/v6guard.state      # 清掉状态，免得 v6guard 又改回去
 ```
 
-中继生效后，`tcpdump -i br-lan 'icmp6 and ip6[40]==134'` 能看到转发的 RA
-（源地址是 AX6 的 `fe80::`），客户端拿到 `2409:...` 开头的公网地址，`ping6` 直接通。
-
-> 这一点很容易踩坑：odhcpd 的 `router_setup_interface()` 第一行就是
+> 这里踩过一个坑：odhcpd 的 `router_setup_interface()` 第一行就是
 > `enable = enable && (iface->ra != MODE_DISABLED);`。
 > 只设 `master=1` 而没设 `ra`，wan 上的 RA 监听根本不会建立，中继静默不工作。
 
-**关回去**（推荐，配合代理使用）：
+**光猫正常委派前缀（PD）时**，不用中继，直接当服务器用更简单：
 
 ```bash
-uci set dhcp.lan.ra='disabled'
-uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='server'
+uci set dhcp.lan.dhcpv6='server'
 uci set dhcp.lan.ndp='disabled'
-uci set dhcp.wan.ra='disabled'
-uci set dhcp.wan.dhcpv6='disabled'
-uci set dhcp.wan.ndp='disabled'
+uci set dhcp.lan.ra_slaac='1'
 uci commit dhcp
 /etc/init.d/odhcpd restart
 ```
+
+中继生效后，`tcpdump -i br-lan 'icmp6 and ip6[40]==134'` 能看到转发的 RA
+（源地址是 AX6 的 `fe80::`），实测从 wan 收到到 br-lan 转发只差 **0.4 毫秒**。
+注意上游 RA 的周期不固定（几十秒到几百秒都有），抓包要等够时间。
 
 > `uci -q delete` 对不存在的键会返回非 0，**多条命令不要用 `&&` 串起来**，
 > 否则后面的 `uci commit` 会被短路，改动静默丢失。
