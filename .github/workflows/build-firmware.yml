@@ -72,8 +72,13 @@ jobs:
         id: detect
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SRC_URL: ${{ github.event.inputs.repo || 'https://github.com/immortalwrt/immortalwrt' }}
-          SRC_BRANCH: ${{ github.event.inputs.branch || 'openwrt-25.12' }}
+          # 注意：这里必须与文件顶部 env 的 REPO_URL / REPO_BRANCH 保持一致。
+          # 本仓库构建的是 qosmio/openwrt-ipq 的 25.12-nss 分支，不是 immortalwrt。
+          # 之前这里沿用了 immortalwrt 的默认值，导致 check 比对的是另一个仓库：
+          # qosmio 自 2026-06 起就没动过，而 immortalwrt 一直在动，
+          # 于是 check 永远判「需要编译」，判重记录也永远对不上。
+          SRC_URL: ${{ github.event.inputs.repo || 'https://github.com/qosmio/openwrt-ipq' }}
+          SRC_BRANCH: ${{ github.event.inputs.branch || '25.12-nss' }}
         run: |
           set -o pipefail
 
