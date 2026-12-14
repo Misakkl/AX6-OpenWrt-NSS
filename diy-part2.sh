@@ -47,6 +47,36 @@ else
 	exit 1
 fi
 
+# ---------------------------------------------------------------------------
+# 3.5) 【关键】xray-core 需要 Go >= 1.27
+#
+#     fw876/helloworld 的 xray-core 26.11.9 的 go.mod 声明 go 1.27，
+#     而 openwrt-25.12 的 lang/golang 默认版本是 GO_DEFAULT_VERSION:=1.26
+#     （见 golang-values.mk:127），构建时报：
+#         go: ../../go.mod requires go >= 1.27
+#             (running go 1.26.11; GOTOOLCHAIN=local)
+#         make[3]: *** [Makefile:127: .../Xray-core-26.11.9/.built] Error 1
+#     GOTOOLCHAIN=local 是 OpenWrt 刻意设的（禁止联网下载工具链），
+#     所以只能显式指定用 feeds 里已有的 golang1.27/host。
+#     （openwrt/packages 的 openwrt-25.12 分支同时提供 golang1.26 与
+#       golang1.27，1.27 对应 Go 1.27.5。）
+# ---------------------------------------------------------------------------
+echo "--- 3.5 xray-core 改用 golang1.27/host ---"
+XR="package/helloworld/xray-core/Makefile"
+if [ -f "$XR" ]; then
+	if grep -q '^PKG_BUILD_DEPENDS:=golang/host' "$XR"; then
+		sed -i 's|^PKG_BUILD_DEPENDS:=golang/host|PKG_BUILD_DEPENDS:=golang1.27/host|' "$XR"
+		echo "    xray-core -> $(grep -m1 '^PKG_BUILD_DEPENDS' "$XR")"
+	elif grep -q 'golang1\.27/host' "$XR"; then
+		echo "    已是 golang1.27/host（幂等）"
+	else
+		echo "::error::xray-core 的 PKG_BUILD_DEPENDS 不是预期形式，请检查 $XR"
+		exit 1
+	fi
+else
+	echo "    xray-core 未引入（跳过）"
+fi
+
 echo "DIY part 2 完成。"
 
 # ---------------------------------------------------------------------------
